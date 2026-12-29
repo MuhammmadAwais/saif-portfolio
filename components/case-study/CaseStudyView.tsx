@@ -29,6 +29,7 @@ export default function CaseStudyView({ caseStudy }: CaseStudyViewProps) {
   const nextProjectRef = useRef<HTMLDivElement>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  const isManuallyPausedRef = useRef(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
   const [isEnded, setIsEnded] = useState(false);
@@ -130,14 +131,21 @@ export default function CaseStudyView({ caseStudy }: CaseStudyViewProps) {
     return () => ctx.revert();
   }, [caseStudy.slug]);
 
-  // Handle autoplay muted on mount
+  // Handle autoplay muted on mount and when media metadata becomes ready
   useEffect(() => {
+    const video = videoRef.current;
     setIsEnded(false);
     setCurrentTime(0);
-    if (videoRef.current) {
-      videoRef.current.muted = true;
-      setIsMuted(true);
-      const playPromise = videoRef.current.play();
+    isManuallyPausedRef.current = false;
+    if (!video) return;
+
+    video.muted = true;
+    video.defaultMuted = true;
+    setIsMuted(true);
+
+    const tryPlay = () => {
+      if (isManuallyPausedRef.current || !video.paused) return;
+      const playPromise = video.play();
       if (playPromise !== undefined) {
         playPromise
           .then(() => {
@@ -147,7 +155,16 @@ export default function CaseStudyView({ caseStudy }: CaseStudyViewProps) {
             setIsPlaying(false);
           });
       }
-    }
+    };
+
+    tryPlay();
+    video.addEventListener("loadedmetadata", tryPlay);
+    video.addEventListener("canplay", tryPlay);
+
+    return () => {
+      video.removeEventListener("loadedmetadata", tryPlay);
+      video.removeEventListener("canplay", tryPlay);
+    };
   }, [caseStudy.videoUrl]);
 
   // Optimized Video Event Handlers with useCallback
@@ -155,15 +172,17 @@ export default function CaseStudyView({ caseStudy }: CaseStudyViewProps) {
     if (e) e.stopPropagation();
     if (!videoRef.current) return;
     if (videoRef.current.paused || isEnded) {
+      isManuallyPausedRef.current = false;
       if (isEnded) {
         videoRef.current.currentTime = 0;
         setIsEnded(false);
       }
       const playPromise = videoRef.current.play();
       if (playPromise !== undefined) {
-        playPromise.then(() => setIsPlaying(true));
+        playPromise.then(() => setIsPlaying(true)).catch(() => {});
       }
     } else {
+      isManuallyPausedRef.current = true;
       videoRef.current.pause();
       setIsPlaying(false);
     }
@@ -199,13 +218,16 @@ export default function CaseStudyView({ caseStudy }: CaseStudyViewProps) {
   const handleReplay = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     if (!videoRef.current) return;
+    isManuallyPausedRef.current = false;
     videoRef.current.currentTime = 0;
     setIsEnded(false);
     const playPromise = videoRef.current.play();
     if (playPromise !== undefined) {
-      playPromise.then(() => {
-        setIsPlaying(true);
-      });
+      playPromise
+        .then(() => {
+          setIsPlaying(true);
+        })
+        .catch(() => {});
     }
   }, []);
 
@@ -381,7 +403,9 @@ export default function CaseStudyView({ caseStudy }: CaseStudyViewProps) {
             ref={videoRef}
             src={caseStudy.videoUrl}
             poster={caseStudy.thumbnailUrl}
-            preload="metadata"
+            autoPlay
+            muted={isMuted}
+            preload="auto"
             playsInline
             onTimeUpdate={handleTimeUpdate}
             onLoadedMetadata={handleLoadedMetadata}
